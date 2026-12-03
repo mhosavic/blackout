@@ -37,13 +37,16 @@ public struct Session {
         // has already started the session
         guard !StateManager.hasState() else { return .alreadyOn }
 
-        // m1ddc is asked only when a display is actually plugged in, and
-        // pmset only when lid sleep is ours to manage, so the common toggle
-        // spawns nothing it does not need
+        // m1ddc is asked only when a display is actually plugged in and a
+        // setting depends on its answer, and pmset only when lid sleep is
+        // ours to manage, so the common toggle spawns nothing it does not
+        // need. A monitor that does not answer DDC keeps m1ddc busy for
+        // seconds, which no one should wait for to change nothing.
         let externalOnline = system.isExternalDisplayOnline()
+        let readExternal = externalOnline && SessionPlan.needsExternalReading(settings: settings)
         let probe = SystemProbe(
             externalOnline: externalOnline,
-            externalLuminance: externalOnline ? system.externalLuminance() : nil,
+            externalLuminance: readExternal ? system.externalLuminance() : nil,
             sleepAlreadyDisabled: settings.keepAwakeLidClosed && system.isSleepDisabled(),
             lockAvailable: system.isLockAvailable(),
             builtinOffAvailable: system.canSwitchDisplaysOff()

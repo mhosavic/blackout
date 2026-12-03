@@ -8,19 +8,40 @@ enum Shell {
     /// would otherwise hold a toggle — and the session lock — indefinitely.
     static let timeout: TimeInterval = 10
 
-    /// Stop `process` if it is still running after `timeout`: SIGTERM, then
+    /// Stop `process` if it is still running after `limit`: SIGTERM, then
     /// SIGKILL a second later for a child that ignores it (one stuck in a
-    /// device call does). Cancel the returned item once the process has exited.
-    private static func stopAfterTimeout(_ process: Process) -> DispatchWorkItem {
+    /// device call does). Cancel the returned item once the process has
+    /// exited; `stopped`, if given, records that the limit was hit.
+    private static func stopAfterTimeout(_ process: Process, limit: TimeInterval = timeout, stopped: Stopped? = nil) -> DispatchWorkItem {
         let stop = DispatchWorkItem {
             guard process.isRunning else { return }
+            stopped?.record()
             process.terminate()
             DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
                 if process.isRunning { kill(process.processIdentifier, SIGKILL) }
             }
         }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: stop)
+        DispatchQueue.global().asyncAfter(deadline: .now() + limit, execute: stop)
         return stop
+    }
+
+    /// Whether a time limit stopped a command. Written on the timer's queue
+    /// and read once the command has exited, hence the lock.
+    private final class Stopped {
+        private let lock = NSLock()
+        private var stopped = false
+        func record() { lock.withLock { stopped = true } }
+        var happened: Bool { lock.withLock { stopped } }
+    }
+
+    /// How a command run by `outcome` ended
+    enum Outcome: Equatable {
+        /// Exited zero, with its trimmed stdout
+        case output(String)
+        /// Failed to launch, exited nonzero, or printed something unreadable
+        case failed
+        /// Still running at its time limit, and killed
+        case timedOut
     }
 
     /// Start a command and do not wait for it. stdio goes to /dev/null: the
@@ -58,8 +79,17 @@ enum Shell {
     }
 
     /// Run a command and capture its trimmed stdout.
-    /// Returns nil if it failed to launch or exited nonzero.
+    /// Returns nil if it failed to launch, exited nonzero or timed out.
     static func output(_ path: String, _ arguments: [String]) -> String? {
+        guard case .output(let output) = outcome(path, arguments) else { return nil }
+        return output
+    }
+
+    /// Run a command and capture its trimmed stdout, killing it after
+    /// `timeout`. Unlike `output`, tells a command that hung apart from one
+    /// that failed quickly: a caller that retries failures should not keep
+    /// waiting on one that hangs.
+    static func outcome(_ path: String, _ arguments: [String], timeout limit: TimeInterval = timeout) -> Outcome {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
@@ -70,15 +100,18 @@ enum Shell {
 
         do {
             try process.run()
-            let stop = stopAfterTimeout(process)
+            let stopped = Stopped()
+            let stop = stopAfterTimeout(process, limit: limit, stopped: stopped)
             // Drain the pipe before waiting so large output can't deadlock
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             stop.cancel()
-            guard process.terminationStatus == 0 else { return nil }
-            return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if stopped.happened { return .timedOut }
+            guard process.terminationStatus == 0,
+                  let output = String(data: data, encoding: .utf8) else { return .failed }
+            return .output(output.trimmingCharacters(in: .whitespacesAndNewlines))
         } catch {
-            return nil
+            return .failed
         }
     }
 

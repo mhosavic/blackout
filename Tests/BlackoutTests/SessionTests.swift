@@ -120,6 +120,40 @@ extension FileBackedTests {
         #expect(StateManager.loadState()?.summary?.external == SessionSummary.External.none)
     }
 
+    /// Docked with no setting that depends on the monitor answering DDC:
+    /// m1ddc is not asked, since one that does not answer keeps it busy
+    /// for seconds and the answer would change nothing
+    @Test func enableSkipsTheDDCProbeWhenNoSettingNeedsIt() {
+        system.externalOnline = true
+        system.externalLuminanceValue = nil
+
+        for mute in [MutePolicy.never, .always] {
+            system.events = []
+            #expect(isEnabled(session.enable(settings: settings { $0.muteAudio = mute })))
+            #expect(!system.events.contains("probeExternalLuminance"))
+            #expect(StateManager.loadState()?.summary?.external == .leftOn)
+            StateManager.clearState()
+        }
+    }
+
+    /// Each setting that depends on the reading still asks m1ddc
+    @Test func enableProbesTheDisplayWhenASettingNeedsIt() {
+        system.externalOnline = true
+        system.externalLuminanceValue = 80
+
+        let needing: [(inout Settings) -> Void] = [
+            { $0.muteAudio = .auto },
+            { $0.muteAudio = .never; $0.dimExternal = true },
+            { $0.muteAudio = .never; $0.builtinOff = true }
+        ]
+        for change in needing {
+            system.events = []
+            #expect(isEnabled(session.enable(settings: settings(change))))
+            #expect(system.events.contains("probeExternalLuminance"))
+            StateManager.clearState()
+        }
+    }
+
     /// Docked: the monitor is the working screen. It is not dimmed and audio
     /// stays on.
     @Test func enableLeavesExternalAndAudioWhenDocked() {

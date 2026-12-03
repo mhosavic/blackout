@@ -73,6 +73,38 @@ struct SessionPlanTests {
         #expect(plan.summary.audio == .muted)
     }
 
+    /// Only dimming the external, switching the built-in off and muting
+    /// when no monitor is in use depend on m1ddc reaching the monitor
+    @Test func externalReadingIsNeededOnlyWhenADecisionDependsOnIt() {
+        func needs(_ change: (inout Settings) -> Void) -> Bool {
+            var settings = Settings()
+            settings.muteAudio = .never
+            change(&settings)
+            return SessionPlan.needsExternalReading(settings: settings)
+        }
+        #expect(!needs { _ in })
+        #expect(!needs { $0.muteAudio = .always })
+        #expect(needs { $0.muteAudio = .auto })
+        #expect(needs { $0.dimExternal = true })
+        #expect(needs { $0.builtinOff = true })
+        #expect(SessionPlan.needsExternalReading(settings: Settings()))
+    }
+
+    /// Listed and not read because nothing needed the reading: the monitor
+    /// is left on as it is, not reported as unreachable
+    @Test func unreadExternalIsLeftOnWhenNothingNeedsTheReading() {
+        var probe = docked
+        probe.externalLuminance = nil
+        for mute in [MutePolicy.never, .always] {
+            let plan = plan(probe) { $0.muteAudio = mute }
+            #expect(!plan.dimExternal)
+            #expect(plan.summary.external == .leftOn)
+            #expect(plan.muteAudio == (mute == .always))
+            #expect(plan.summary.audio == (mute == .always ? .muted : .leftOnBySetting))
+            #expect(plan.summary.builtin == nil)
+        }
+    }
+
     // MARK: - Built-in display
 
     @Test func builtinIsDimmedByDefault() {

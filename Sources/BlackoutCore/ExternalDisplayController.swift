@@ -30,26 +30,60 @@ public struct ExternalDisplayController {
         return m1ddcPath != nil
     }
 
+    /// How long one m1ddc read may take. A monitor that answers does so in
+    /// about 0.1 s; one that does not keeps m1ddc busy for about 6 s, and
+    /// three of those held blackout up for nearly 20 s.
+    static let readTimeout: TimeInterval = 2
+
     /// Get the current luminance of external display (0 - 100, or nil if unavailable)
     public static func getLuminance() -> Int? {
         guard let m1ddc = m1ddcPath else { return nil }
 
         // Some monitors drop a DDC read now and then, and a miss here makes
-        // a connected monitor count as unplugged — so ask up to three times
-        return firstReading(attempts: 3) {
-            guard let output = Shell.output(m1ddc, ["get", "luminance"]),
-                  let luminance = Int(output) else { return nil }
-            // Some monitors return negative values; default to 15 in that case
-            return luminance >= 0 ? luminance : 15
+        // a connected monitor count as unplugged — so ask up to three times.
+        // A read that runs out of time is not a dropped one: that monitor
+        // is not answering at all, and asking again would only wait again.
+        return firstReading(attempts: 3) { () -> Reading in
+            switch Shell.outcome(m1ddc, ["get", "luminance"], timeout: readTimeout) {
+            case .timedOut:
+                return .timedOut
+            case .failed:
+                return .missed
+            case .output(let output):
+                guard let luminance = Int(output) else { return .missed }
+                // Some monitors return negative values; default to 15 in that case
+                return .answered(luminance >= 0 ? luminance : 15)
+            }
         }
+    }
+
+    /// What one attempt at reading the monitor got
+    public enum Reading: Equatable {
+        case answered(Int)
+        /// Failed quickly or gave no number: worth asking again
+        case missed
+        /// Ran out of time: the monitor is not answering, so stop asking
+        case timedOut
+    }
+
+    /// The first answer from `read`, trying up to `attempts` times, or nil
+    /// as soon as one attempt runs out of time
+    public static func firstReading(attempts: Int, read: () -> Reading) -> Int? {
+        for _ in 0..<attempts {
+            switch read() {
+            case .answered(let reading): return reading
+            case .missed: continue
+            case .timedOut: return nil
+            }
+        }
+        return nil
     }
 
     /// The first non-nil result of `read`, trying up to `attempts` times
     public static func firstReading(attempts: Int, read: () -> Int?) -> Int? {
-        for _ in 0..<attempts {
-            if let reading = read() { return reading }
+        return firstReading(attempts: attempts) { () -> Reading in
+            read().map(Reading.answered) ?? .missed
         }
-        return nil
     }
 
     /// Set the luminance of external display
