@@ -5,7 +5,8 @@ public struct SystemProbe: Equatable {
     /// CoreGraphics presence — true even when m1ddc cannot reach the display
     public var externalOnline: Bool
     /// m1ddc's reading; nil when nothing is online, m1ddc is not installed,
-    /// or the display did not answer
+    /// the display did not answer, or no setting needed it (see
+    /// `SessionPlan.needsExternalReading`)
     public var externalLuminance: Int?
     public var sleepAlreadyDisabled: Bool
     public var lockAvailable: Bool
@@ -36,11 +37,23 @@ public struct SessionPlan: Equatable {
     /// downgrade lidSleep (setup missing) and lidLock (watcher failed)
     public let summary: SessionSummary
 
+    /// Whether any decision depends on m1ddc reaching the external display:
+    /// dimming it, switching the built-in off in its favour, and muting only
+    /// when it is not in use. Without one of these the reading changes
+    /// nothing, and a monitor that does not answer DDC can take seconds to
+    /// say so, so it is not asked at all.
+    public static func needsExternalReading(settings: Settings) -> Bool {
+        return settings.dimExternal || settings.builtinOff || settings.muteAudio == .auto
+    }
+
     public static func make(settings: Settings, probe: SystemProbe) -> SessionPlan {
         // A monitor counts only if m1ddc can read it: one that is merely
         // listed may be switched off, and assuming it is in use would leave
-        // audio playing on a machine nobody is watching
-        let externalPresent = probe.externalOnline && probe.externalLuminance != nil
+        // audio playing on a machine nobody is watching. When no setting
+        // needs the reading it was never taken, and the listed monitor is
+        // simply left as it is.
+        let externalPresent = probe.externalOnline
+            && (probe.externalLuminance != nil || !needsExternalReading(settings: settings))
 
         let audio: SessionSummary.Audio
         switch settings.muteAudio {
