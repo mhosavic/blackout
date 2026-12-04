@@ -1,12 +1,12 @@
 import Foundation
 
 /// Minimal helper for spawning external commands
-enum Shell {
+public enum Shell {
 
     /// How long a command may run before it is killed. Everything blackout
     /// runs answers in well under a second; one that does not has hung, and
     /// would otherwise hold a toggle — and the session lock — indefinitely.
-    static let timeout: TimeInterval = 10
+    public static let timeout: TimeInterval = 10
 
     /// Stop `process` if it is still running after `limit`: SIGTERM, then
     /// SIGKILL a second later for a child that ignores it (one stuck in a
@@ -35,7 +35,7 @@ enum Shell {
     }
 
     /// How a command run by `outcome` ended
-    enum Outcome: Equatable {
+    public enum Outcome: Equatable {
         /// Exited zero, with its trimmed stdout
         case output(String)
         /// Failed to launch, exited nonzero, or printed something unreadable
@@ -80,7 +80,7 @@ enum Shell {
 
     /// Run a command and capture its trimmed stdout.
     /// Returns nil if it failed to launch, exited nonzero or timed out.
-    static func output(_ path: String, _ arguments: [String]) -> String? {
+    public static func output(_ path: String, _ arguments: [String]) -> String? {
         guard case .output(let output) = outcome(path, arguments) else { return nil }
         return output
     }
@@ -88,8 +88,10 @@ enum Shell {
     /// Run a command and capture its trimmed stdout, killing it after
     /// `timeout`. Unlike `output`, tells a command that hung apart from one
     /// that failed quickly: a caller that retries failures should not keep
-    /// waiting on one that hangs.
-    static func outcome(_ path: String, _ arguments: [String], timeout limit: TimeInterval = timeout) -> Outcome {
+    /// waiting on one that hangs. The limit is not a hard bound: a child
+    /// that ignores SIGTERM runs a second longer, and one inside a device
+    /// call dies only once that call returns.
+    public static func outcome(_ path: String, _ arguments: [String], timeout limit: TimeInterval = timeout) -> Outcome {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
@@ -106,7 +108,9 @@ enum Shell {
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             stop.cancel()
-            if stopped.happened { return .timedOut }
+            // Exiting zero is an answer even if the limit was reached as the
+            // command finished; anything else past the limit was stopped by it
+            if stopped.happened && process.terminationStatus != 0 { return .timedOut }
             guard process.terminationStatus == 0,
                   let output = String(data: data, encoding: .utf8) else { return .failed }
             return .output(output.trimmingCharacters(in: .whitespacesAndNewlines))

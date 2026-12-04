@@ -1,6 +1,6 @@
 import Testing
 import Foundation
-@testable import BlackoutCore
+import BlackoutCore
 
 struct ShellTests {
 
@@ -11,6 +11,21 @@ struct ShellTests {
         let started = Date()
         #expect(Shell.outcome("/bin/sleep", ["5"], timeout: 0.2) == .timedOut)
         #expect(Date().timeIntervalSince(started) < 2)
+    }
+
+    /// A child that ignores SIGTERM is killed a second later, so the limit
+    /// is exceeded by at most that second
+    @Test func aCommandIgnoringSIGTERMIsKilledASecondLater() {
+        let started = Date()
+        #expect(Shell.outcome("/bin/sh", ["-c", "trap '' TERM; exec /bin/sleep 5"], timeout: 0.2) == .timedOut)
+        #expect(Date().timeIntervalSince(started) < 3)
+    }
+
+    /// A command that exits zero answered, even when the limit was reached
+    /// as it finished: its output is not thrown away as a timeout
+    @Test func aCommandThatExitsZeroAtTheLimitStillAnswers() {
+        let script = "trap 'kill $!; echo 80; exit 0' TERM; /bin/sleep 5 & wait"
+        #expect(Shell.outcome("/bin/sh", ["-c", script], timeout: 0.5) == .output("80"))
     }
 
     @Test func aQuickFailureIsNotATimeout() {
