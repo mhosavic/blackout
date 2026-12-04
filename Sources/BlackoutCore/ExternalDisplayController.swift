@@ -32,7 +32,10 @@ public struct ExternalDisplayController {
 
     /// How long one m1ddc read may take. A monitor that answers does so in
     /// about 0.1 s; one that does not keeps m1ddc busy for about 6 s, and
-    /// three of those held blackout up for nearly 20 s.
+    /// three of those held blackout up for nearly 20 s. m1ddc 1.3.3 already
+    /// retries a read four times: an empty or garbled reply costs about
+    /// 0.1 s more, and a stalled device call about 1.5 s, so 2 s still
+    /// leaves room for one stalled call followed by an answer.
     static let readTimeout: TimeInterval = 2
 
     /// Get the current luminance of external display (0 - 100, or nil if unavailable)
@@ -43,17 +46,22 @@ public struct ExternalDisplayController {
         // a connected monitor count as unplugged — so ask up to three times.
         // A read that runs out of time is not a dropped one: that monitor
         // is not answering at all, and asking again would only wait again.
-        return firstReading(attempts: 3) { () -> Reading in
-            switch Shell.outcome(m1ddc, ["get", "luminance"], timeout: readTimeout) {
-            case .timedOut:
-                return .timedOut
-            case .failed:
-                return .missed
-            case .output(let output):
-                guard let luminance = Int(output) else { return .missed }
-                // Some monitors return negative values; default to 15 in that case
-                return .answered(luminance >= 0 ? luminance : 15)
-            }
+        return firstReading(attempts: 3) {
+            reading(from: Shell.outcome(m1ddc, ["get", "luminance"], timeout: readTimeout))
+        }
+    }
+
+    /// What one m1ddc run of `get luminance` counts as
+    public static func reading(from outcome: Shell.Outcome) -> Reading {
+        switch outcome {
+        case .timedOut:
+            return .timedOut
+        case .failed:
+            return .missed
+        case .output(let output):
+            guard let luminance = Int(output) else { return .missed }
+            // Some monitors return negative values; default to 15 in that case
+            return .answered(luminance >= 0 ? luminance : 15)
         }
     }
 
@@ -77,13 +85,6 @@ public struct ExternalDisplayController {
             }
         }
         return nil
-    }
-
-    /// The first non-nil result of `read`, trying up to `attempts` times
-    public static func firstReading(attempts: Int, read: () -> Int?) -> Int? {
-        return firstReading(attempts: attempts) { () -> Reading in
-            read().map(Reading.answered) ?? .missed
-        }
     }
 
     /// Set the luminance of external display

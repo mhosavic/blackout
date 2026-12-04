@@ -198,7 +198,7 @@ An argument blackout does not recognize is an error; it never falls through to a
 7. Closing the lid locks the screen immediately — the Mac keeps running, but nobody can open the lid into your session. The decision is made at the moment you close the lid: if an external display is connected and left undimmed, the lock is skipped so docked use keeps working (and the internal screen is re-dimmed when the lid reopens); otherwise it locks, even if the external was unplugged mid-session. Opening the lid onto a lock screen restores brightness so it is readable, and unlocking ends blackout entirely — always, regardless of connected displays.
 8. A notification confirms it (unless notifications are off)
 
-A monitor counts as "in use" when macOS lists it and m1ddc can read it. One that is switched off, or a virtual display, is treated as absent, so audio is muted rather than left playing on a dark machine.
+A monitor counts as "in use" when macOS lists it and m1ddc can read it. One that is switched off, or a virtual display, is treated as absent, so audio is muted rather than left playing on a dark machine. A monitor that does not answer m1ddc within 2 seconds counts as unreadable. m1ddc is asked only when a setting depends on the answer (audio muting left on automatic, dimming the external display, or turning the built-in off); otherwise a listed monitor is left as it is and reported as left on.
 
 ### What happens when it turns off
 
